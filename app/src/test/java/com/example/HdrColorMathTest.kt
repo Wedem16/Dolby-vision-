@@ -97,5 +97,34 @@ class HdrColorMathTest {
         assertTrue(GradePreset.CRISP_4K.params.isModified)
         assertTrue(GradePreset.CRISP_4K.params.sharpness > 0f)
         assertTrue(GradePreset.CINEMA.params.isModified)
+        assertTrue(GradePreset.TEAL_ORANGE.params.shadowTintAmt > 0f)
+        assertTrue(GradePreset.TEAL_ORANGE.params.highlightTintAmt > 0f)
+        assertTrue(GradePreset.COOL_NOIR.params.monochrome == 1f)
+        assertTrue(GradePreset.FILM_WARM.params.grain > 0f)
+        assertTrue(neutral.copy(clarity = 0.25f).isModified)
+        assertTrue(neutral.copy(hueShiftDeg = 15f).isModified)
+        assertTrue(neutral.copy(vignette = 0.3f).isModified)
+    }
+
+    @Test
+    fun hueHelpers_returnExactPrimariesAndPreserveNeutralAxis() {
+        val red = HdrColorMath.hueDegToRgb(0f)
+        assertEquals(1f, red[0], 0.001f)
+        assertEquals(0f, red[1], 0.001f)
+        assertEquals(0f, red[2], 0.001f)
+
+        val cyan = HdrColorMath.hueDegToRgb(180f)
+        assertEquals(0f, cyan[0], 0.001f)
+        assertEquals(1f, cyan[1], 0.001f)
+        assertEquals(1f, cyan[2], 0.001f)
+
+        // Neutral gray/white must stay neutral under any hue rotation
+        val m = HdrColorMath.buildHueRotationMatrix(73f)
+        val r = m[0] + m[1] + m[2]
+        val g = m[3] + m[4] + m[5]
+        val b = m[6] + m[7] + m[8]
+        assertEquals(1f, r, 0.001f)
+        assertEquals(1f, g, 0.001f)
+        assertEquals(1f, b, 0.001f)
     }
 }

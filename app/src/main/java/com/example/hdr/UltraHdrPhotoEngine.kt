@@ -331,6 +331,7 @@ object UltraHdrPhotoEngine {
                     grade = grade,
                     isHlg = isHlg,
                     presentationTimeNs = ptsNs,
+                    grainSeed = ((frame * 0.618034f) % 10f),
                 )
 
                 // Drain encoder outputs

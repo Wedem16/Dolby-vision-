@@ -46,12 +46,29 @@ class EglHdrCore(
     private var uSaturationBoostLoc = 0
     private var uTexelSizeLoc = 0
     private var uSharpnessLoc = 0
+    private var uClarityLoc = 0
     private var uExposureMulLoc = 0
     private var uContrastLoc = 0
+    private var uGammaLoc = 0
+    private var uHighlightsLoc = 0
+    private var uShadowsLoc = 0
+    private var uWhitesLoc = 0
+    private var uBlacksLoc = 0
+    private var uDehazeLoc = 0
     private var uVibranceLoc = 0
     private var uTemperatureLoc = 0
     private var uTintLoc = 0
-    private var uShadowsLoc = 0
+    private var uHueShiftRadLoc = 0
+    private var uMonochromeLoc = 0
+    private var uShadowTintRgbLoc = 0
+    private var uShadowTintAmtLoc = 0
+    private var uHighlightTintRgbLoc = 0
+    private var uHighlightTintAmtLoc = 0
+    private var uSplitBalanceLoc = 0
+    private var uFadeLoc = 0
+    private var uVignetteLoc = 0
+    private var uGrainLoc = 0
+    private var uGrainSeedLoc = 0
     private var uTransferModeLoc = 0
 
     var externalTextureId: Int = 0
@@ -181,12 +198,29 @@ class EglHdrCore(
         uSaturationBoostLoc = GLES30.glGetUniformLocation(programId, "uSaturationBoost")
         uTexelSizeLoc = GLES30.glGetUniformLocation(programId, "uTexelSize")
         uSharpnessLoc = GLES30.glGetUniformLocation(programId, "uSharpness")
+        uClarityLoc = GLES30.glGetUniformLocation(programId, "uClarity")
         uExposureMulLoc = GLES30.glGetUniformLocation(programId, "uExposureMul")
         uContrastLoc = GLES30.glGetUniformLocation(programId, "uContrast")
+        uGammaLoc = GLES30.glGetUniformLocation(programId, "uGamma")
+        uHighlightsLoc = GLES30.glGetUniformLocation(programId, "uHighlights")
+        uShadowsLoc = GLES30.glGetUniformLocation(programId, "uShadows")
+        uWhitesLoc = GLES30.glGetUniformLocation(programId, "uWhites")
+        uBlacksLoc = GLES30.glGetUniformLocation(programId, "uBlacks")
+        uDehazeLoc = GLES30.glGetUniformLocation(programId, "uDehaze")
         uVibranceLoc = GLES30.glGetUniformLocation(programId, "uVibrance")
         uTemperatureLoc = GLES30.glGetUniformLocation(programId, "uTemperature")
         uTintLoc = GLES30.glGetUniformLocation(programId, "uTint")
-        uShadowsLoc = GLES30.glGetUniformLocation(programId, "uShadows")
+        uHueShiftRadLoc = GLES30.glGetUniformLocation(programId, "uHueShiftRad")
+        uMonochromeLoc = GLES30.glGetUniformLocation(programId, "uMonochrome")
+        uShadowTintRgbLoc = GLES30.glGetUniformLocation(programId, "uShadowTintRgb")
+        uShadowTintAmtLoc = GLES30.glGetUniformLocation(programId, "uShadowTintAmt")
+        uHighlightTintRgbLoc = GLES30.glGetUniformLocation(programId, "uHighlightTintRgb")
+        uHighlightTintAmtLoc = GLES30.glGetUniformLocation(programId, "uHighlightTintAmt")
+        uSplitBalanceLoc = GLES30.glGetUniformLocation(programId, "uSplitBalance")
+        uFadeLoc = GLES30.glGetUniformLocation(programId, "uFade")
+        uVignetteLoc = GLES30.glGetUniformLocation(programId, "uVignette")
+        uGrainLoc = GLES30.glGetUniformLocation(programId, "uGrain")
+        uGrainSeedLoc = GLES30.glGetUniformLocation(programId, "uGrainSeed")
         uTransferModeLoc = GLES30.glGetUniformLocation(programId, "uTransferMode")
 
         val texIds = IntArray(1)
@@ -227,6 +261,7 @@ class EglHdrCore(
         ),
         isHlg: Boolean,
         presentationTimeNs: Long,
+        grainSeed: Float = 0f,
     ) {
         GLES30.glViewport(0, 0, outputWidth, outputHeight)
         GLES30.glClearColor(0f, 0f, 0f, 1f)
@@ -241,6 +276,8 @@ class EglHdrCore(
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bitmapTextureId)
         }
         val expMul = Math.pow(2.0, grade.exposureEv.toDouble()).toFloat()
+        val shRgb = HdrColorMath.hueDegToRgb(grade.shadowHueDeg)
+        val hiRgb = HdrColorMath.hueDegToRgb(grade.highlightHueDeg)
         GLES30.glUniform1i(uTextureLoc, 0)
         GLES30.glUniformMatrix4fv(uTexMatrixLoc, 1, false, texMatrix, 0)
         GLES30.glUniformMatrix4fv(uMvpMatrixLoc, 1, false, mvpMatrix, 0)
@@ -250,12 +287,29 @@ class EglHdrCore(
         GLES30.glUniform1f(uHighlightStrengthLoc, highlightStrength)
         GLES30.glUniform1f(uSaturationBoostLoc, saturationBoost)
         GLES30.glUniform1f(uSharpnessLoc, grade.sharpness)
+        GLES30.glUniform1f(uClarityLoc, grade.clarity)
         GLES30.glUniform1f(uExposureMulLoc, expMul)
         GLES30.glUniform1f(uContrastLoc, grade.contrast)
+        GLES30.glUniform1f(uGammaLoc, grade.gamma)
+        GLES30.glUniform1f(uHighlightsLoc, grade.highlights)
+        GLES30.glUniform1f(uShadowsLoc, grade.shadows)
+        GLES30.glUniform1f(uWhitesLoc, grade.whites)
+        GLES30.glUniform1f(uBlacksLoc, grade.blacks)
+        GLES30.glUniform1f(uDehazeLoc, grade.dehaze)
         GLES30.glUniform1f(uVibranceLoc, grade.vibrance)
         GLES30.glUniform1f(uTemperatureLoc, grade.temperature)
         GLES30.glUniform1f(uTintLoc, grade.tint)
-        GLES30.glUniform1f(uShadowsLoc, grade.shadows)
+        GLES30.glUniform1f(uHueShiftRadLoc, Math.toRadians(grade.hueShiftDeg.toDouble()).toFloat())
+        GLES30.glUniform1f(uMonochromeLoc, grade.monochrome)
+        GLES30.glUniform3f(uShadowTintRgbLoc, shRgb[0], shRgb[1], shRgb[2])
+        GLES30.glUniform1f(uShadowTintAmtLoc, grade.shadowTintAmt)
+        GLES30.glUniform3f(uHighlightTintRgbLoc, hiRgb[0], hiRgb[1], hiRgb[2])
+        GLES30.glUniform1f(uHighlightTintAmtLoc, grade.highlightTintAmt)
+        GLES30.glUniform1f(uSplitBalanceLoc, grade.splitBalance)
+        GLES30.glUniform1f(uFadeLoc, grade.fade)
+        GLES30.glUniform1f(uVignetteLoc, grade.vignette)
+        GLES30.glUniform1f(uGrainLoc, grade.grain)
+        GLES30.glUniform1f(uGrainSeedLoc, grainSeed)
         GLES30.glUniform1i(uTransferModeLoc, if (isHlg) 1 else 0)
 
         GLES30.glEnableVertexAttribArray(aPositionLoc)

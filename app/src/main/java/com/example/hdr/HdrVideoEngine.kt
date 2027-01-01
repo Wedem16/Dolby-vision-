@@ -361,6 +361,7 @@ object HdrVideoEngine {
                                     grade = grade,
                                     isHlg = isHlg,
                                     presentationTimeNs = bufferInfo.presentationTimeUs * 1000L,
+                                    grainSeed = ((framesRendered * 0.618034f) % 10f),
                                 )
                                 framesRendered++
                                 val frac = (bufferInfo.presentationTimeUs / 1000f / max(1L, metadata.durationMs).toFloat())
@@ -480,7 +481,17 @@ object HdrVideoEngine {
                 }
             }
             if (grade.isModified) {
-                extraNotes += "Applied custom shader grading (sharpness ${(grade.sharpness * 100).roundToInt()}%, exp ${String.format("%.2f", grade.exposureEv)} EV, contrast ${String.format("%.2f", grade.contrast)}x)."
+                val activeExtras = buildList {
+                    if (grade.clarity != 0f) add("clarity ${(grade.clarity * 100).roundToInt()}%")
+                    if (grade.dehaze > 0.01f) add("dehaze ${(grade.dehaze * 100).roundToInt()}%")
+                    if (grade.shadowTintAmt > 0.01f || grade.highlightTintAmt > 0.01f) add("split-tone")
+                    if (grade.monochrome > 0.01f) add("B&W ${(grade.monochrome * 100).roundToInt()}%")
+                    if (grade.fade > 0.01f) add("fade ${(grade.fade * 100).roundToInt()}%")
+                    if (abs(grade.vignette) > 0.01f) add("vignette ${(grade.vignette * 100).roundToInt()}%")
+                    if (grade.grain > 0.01f) add("grain ${(grade.grain * 100).roundToInt()}%")
+                }
+                val suffix = if (activeExtras.isEmpty()) "" else ", ${activeExtras.joinToString(", ")}"
+                extraNotes += "Applied custom shader grading (sharpness ${(grade.sharpness * 100).roundToInt()}%, exp ${String.format("%.2f", grade.exposureEv)} EV, contrast ${String.format("%.2f", grade.contrast)}x$suffix)."
             }
             if (autoSaveToGallery && rawReport.passed) {
                 onProgress(ConversionProgress(PipelinePhase.SAVING, 0.96f, "Saving to Movies/LumaHDR…"))
