@@ -189,7 +189,7 @@ object HdrColorMath {
             HdrTargetFormat.HDR10 -> "HDR10"
             HdrTargetFormat.HLG -> "HLG"
             HdrTargetFormat.HDR10_PLUS -> "HDR10plus"
-            HdrTargetFormat.DOLBY_VISION_84 -> "HLG"
+            HdrTargetFormat.DOLBY_VISION_84 -> "DV84"
         }
         val stamp = System.currentTimeMillis() % 100000
         return "${base}_${tag}_$stamp.$extension"
@@ -249,11 +249,124 @@ object HdrColorMath {
     """
 
     /**
+     * Applies identical sharpness (unsharp mask) and color grading math to a Bitmap
+     * for accurate Video before/after scrubbing, Photo Studio previews, and 4K exports.
+     */
+    fun applyGradeToBitmap(
+        src: android.graphics.Bitmap,
+        grade: ColorGradeParams,
+        hdrHighlightLift: Float = 0f,
+    ): android.graphics.Bitmap {
+        val w = src.width
+        val h = src.height
+        val inPx = IntArray(w * h)
+        src.getPixels(inPx, 0, w, 0, 0, w, h)
+        val outPx = IntArray(w * h)
+
+        val expMul = 2.0.pow(grade.exposureEv.toDouble()).toFloat()
+        val contrast = grade.contrast
+        val sat = grade.saturationBoost
+        val vib = grade.vibrance
+        val temp = grade.temperature
+        val tint = grade.tint
+        val shadowAdj = grade.shadows
+        val sharpAmt = grade.sharpness * 1.15f
+        val rGain = (1f + temp * 0.18f + tint * 0.08f).coerceIn(0.65f, 1.4f)
+        val gGain = (1f - tint * 0.12f).coerceIn(0.75f, 1.25f)
+        val bGain = (1f - temp * 0.18f + tint * 0.08f).coerceIn(0.65f, 1.4f)
+
+        // Optional 5-tap unsharp mask pass on RGB buffer
+        val workingR = FloatArray(w * h)
+        val workingG = FloatArray(w * h)
+        val workingB = FloatArray(w * h)
+        for (i in inPx.indices) {
+            val c = inPx[i]
+            workingR[i] = ((c shr 16) and 0xFF) / 255f
+            workingG[i] = ((c shr 8) and 0xFF) / 255f
+            workingB[i] = (c and 0xFF) / 255f
+        }
+
+        val doSharp = sharpAmt > 0.01f && w > 2 && h > 2
+        for (y in 0 until h) {
+            val rowOff = y * w
+            val yUp = if (y > 0) y - 1 else 0
+            val yDn = if (y < h - 1) y + 1 else h - 1
+            for (x in 0 until w) {
+                val i = rowOff + x
+                var r = workingR[i]
+                var g = workingG[i]
+                var b = workingB[i]
+
+                if (doSharp) {
+                    val xL = if (x > 0) x - 1 else 0
+                    val xR = if (x < w - 1) x + 1 else w - 1
+                    val avgR = (workingR[yUp * w + x] + workingR[yDn * w + x] + workingR[rowOff + xL] + workingR[rowOff + xR]) * 0.25f
+                    val avgG = (workingG[yUp * w + x] + workingG[yDn * w + x] + workingG[rowOff + xL] + workingG[rowOff + xR]) * 0.25f
+                    val avgB = (workingB[yUp * w + x] + workingB[yDn * w + x] + workingB[rowOff + xL] + workingB[rowOff + xR]) * 0.25f
+                    r = (r + (r - avgR) * sharpAmt).coerceIn(0f, 1f)
+                    g = (g + (g - avgG) * sharpAmt).coerceIn(0f, 1f)
+                    b = (b + (b - avgB) * sharpAmt).coerceIn(0f, 1f)
+                }
+
+                // Exposure & white balance (temperature + tint)
+                r = (r * expMul * rGain).coerceAtLeast(0f)
+                g = (g * expMul * gGain).coerceAtLeast(0f)
+                b = (b * expMul * bGain).coerceAtLeast(0f)
+
+                // Contrast around mid-gray pivot
+                r = ((r - 0.5f) * contrast + 0.5f).coerceIn(0f, 1.3f)
+                g = ((g - 0.5f) * contrast + 0.5f).coerceIn(0f, 1.3f)
+                b = ((b - 0.5f) * contrast + 0.5f).coerceIn(0f, 1.3f)
+
+                // Shadows lift/depth
+                val lumaPre = (0.2126f * r + 0.7152f * g + 0.0722f * b).coerceIn(0f, 1.3f)
+                if (kotlin.math.abs(shadowAdj) > 0.005f) {
+                    val mask = (1f - (lumaPre / 0.55f).coerceIn(0f, 1f)).pow(1.6f)
+                    val delta = shadowAdj * mask * 0.28f
+                    r = (r + delta).coerceAtLeast(0f)
+                    g = (g + delta).coerceAtLeast(0f)
+                    b = (b + delta).coerceAtLeast(0f)
+                }
+
+                // Vibrance (adaptive saturation boost protecting high-chroma pixels) + Saturation
+                val maxCh = maxOf(r, g, b)
+                val minCh = minOf(r, g, b)
+                val chroma = (maxCh - minCh).coerceIn(0f, 1f)
+                val effSat = (sat * (1f + vib * (1f - chroma))).coerceIn(0f, 2.2f)
+                val luma = 0.2126f * r + 0.7152f * g + 0.0722f * b
+                r = (luma + (r - luma) * effSat).coerceAtLeast(0f)
+                g = (luma + (g - luma) * effSat).coerceAtLeast(0f)
+                b = (luma + (b - luma) * effSat).coerceAtLeast(0f)
+
+                // Optional HDR highlight shoulder preview lift
+                if (hdrHighlightLift > 0f) {
+                    val l2 = 0.2126f * r + 0.7152f * g + 0.0722f * b
+                    val hlScale = if (l2 > 0.55f) {
+                        1f + ((l2 - 0.55f) / 0.45f).coerceIn(0f, 1f).pow(1.3f) * 0.24f * hdrHighlightLift * grade.highlightStrength
+                    } else {
+                        0.96f + 0.04f * (l2 / 0.55f)
+                    }
+                    r *= hlScale
+                    g *= hlScale
+                    b *= hlScale
+                }
+
+                val ri = (r * 255f).roundToInt().coerceIn(0, 255)
+                val gi = (g * 255f).roundToInt().coerceIn(0, 255)
+                val bi = (b * 255f).roundToInt().coerceIn(0, 255)
+                outPx[i] = android.graphics.Color.argb(255, ri, gi, bi)
+            }
+        }
+        return android.graphics.Bitmap.createBitmap(outPx, w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    }
+
+    /**
      * Real GLSL ES 3.0 fragment shader for video (samplerExternalOES) or photo motion clip (sampler2D):
-     * 1. BT.709 EOTF -> linear light
-     * 2. BT.709 -> BT.2020 gamut mapping matrix
-     * 3. Inverse tone-mapping to diffuse white 203 nits + smooth specular shoulder up to uPeakNits
-     * 4. Encode via ST 2084 PQ (uTransferMode == 0) or ARIB STD-B67 HLG (uTransferMode == 1)
+     * 1. 5-tap unsharp mask sharpness
+     * 2. BT.709 EOTF -> linear light + exposure / WB (temp, tint) / contrast / shadows / vibrance / saturation
+     * 3. BT.709 -> BT.2020 gamut mapping matrix
+     * 4. Inverse tone-mapping to diffuse white 203 nits + smooth specular shoulder up to uPeakNits
+     * 5. Encode via ST 2084 PQ (uTransferMode == 0) or ARIB STD-B67 HLG (uTransferMode == 1)
      */
     fun buildHdrFragmentShader(useExternalOes: Boolean): String {
         val ext = if (useExternalOes) "#extension GL_OES_EGL_image_external_essl3 : require\n" else ""
@@ -264,10 +377,18 @@ object HdrColorMath {
             precision highp float;
             in vec2 vTexCoord;
             uniform $samplerType uTexture;
+            uniform vec2 uTexelSize;
             uniform float uPeakNits;
             uniform float uDiffuseWhiteNits;
             uniform float uHighlightStrength;
             uniform float uSaturationBoost;
+            uniform float uSharpness;
+            uniform float uExposureMul;
+            uniform float uContrast;
+            uniform float uVibrance;
+            uniform float uTemperature;
+            uniform float uTint;
+            uniform float uShadows;
             uniform int uTransferMode; // 0 = ST 2084 PQ, 1 = HLG
             out vec4 fragColor;
 
@@ -309,10 +430,37 @@ object HdrColorMath {
 
             void main() {
                 vec3 sdr = texture(uTexture, vTexCoord).rgb;
+
+                // 5-tap unsharp mask sharpness
+                if (uSharpness > 0.01) {
+                    vec3 n = texture(uTexture, vTexCoord + vec2(0.0, uTexelSize.y)).rgb;
+                    vec3 s = texture(uTexture, vTexCoord - vec2(0.0, uTexelSize.y)).rgb;
+                    vec3 e = texture(uTexture, vTexCoord + vec2(uTexelSize.x, 0.0)).rgb;
+                    vec3 w = texture(uTexture, vTexCoord - vec2(uTexelSize.x, 0.0)).rgb;
+                    vec3 blur = (n + s + e + w) * 0.25;
+                    sdr = clamp(sdr + (sdr - blur) * (uSharpness * 1.15), 0.0, 1.0);
+                }
+
+                // Exposure, temperature, tint, contrast, shadows in display-referred domain
+                vec3 wb = vec3(
+                    clamp(1.0 + uTemperature * 0.18 + uTint * 0.08, 0.65, 1.4),
+                    clamp(1.0 - uTint * 0.12, 0.75, 1.25),
+                    clamp(1.0 - uTemperature * 0.18 + uTint * 0.08, 0.65, 1.4)
+                );
+                sdr = max(sdr * uExposureMul * wb, vec3(0.0));
+                sdr = clamp((sdr - 0.5) * uContrast + 0.5, 0.0, 1.0);
+                float lumaPre = dot(sdr, vec3(0.2126, 0.7152, 0.0722));
+                float shadowMask = pow(1.0 - clamp(lumaPre / 0.55, 0.0, 1.0), 1.6);
+                sdr = clamp(sdr + uShadows * shadowMask * 0.28, 0.0, 1.0);
+
                 vec3 lin709 = bt709ToLinear(sdr);
-                // Mild creative saturation lift tailored to BT.2020 volume
+                // Adaptive vibrance + saturation lift tailored to BT.2020 volume
+                float maxCh = max(max(lin709.r, lin709.g), lin709.b);
+                float minCh = min(min(lin709.r, lin709.g), lin709.b);
+                float chroma = clamp(maxCh - minCh, 0.0, 1.0);
+                float effSat = clamp(uSaturationBoost * (1.0 + uVibrance * (1.0 - chroma)), 0.0, 2.2);
                 float luma709 = dot(lin709, vec3(0.2126, 0.7152, 0.0722));
-                lin709 = max(mix(vec3(luma709), lin709, uSaturationBoost), vec3(0.0));
+                lin709 = max(mix(vec3(luma709), lin709, effSat), vec3(0.0));
 
                 vec3 lin2020 = bt709ToBt2020(lin709);
                 float luma = dot(lin2020, vec3(0.2627, 0.6780, 0.0593));

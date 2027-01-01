@@ -70,8 +70,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.hdr.ColorGradeParams
 import com.example.hdr.HdrTargetFormat
 import com.example.ui.StudioUiState
+import com.example.ui.components.ColorGradePanel
 import com.example.ui.components.PipelineProgressCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
@@ -99,6 +101,7 @@ fun PhotoStudioScreen(
     onPhotoPicked: (Uri) -> Unit,
     onResetSample: () -> Unit,
     onGainBoostChange: (Float) -> Unit,
+    onPhotoGradeChange: (ColorGradeParams) -> Unit,
     onExport4kChange: (Boolean) -> Unit,
     onMotionFormatChange: (HdrTargetFormat) -> Unit,
     onToggleGainmap: () -> Unit,
@@ -382,11 +385,18 @@ fun PhotoStudioScreen(
                             style = MaterialTheme.typography.titleSmall,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(HdrTargetFormat.HDR10, HdrTargetFormat.HLG).forEach { fmt ->
+                            listOf(HdrTargetFormat.HDR10, HdrTargetFormat.HLG, HdrTargetFormat.DOLBY_VISION_84).forEach { fmt ->
                                 FilterChip(
                                     selected = state.motionTargetFormat == fmt,
                                     onClick = { onMotionFormatChange(fmt) },
-                                    label = { Text("${fmt.title} 60 fps") },
+                                    label = {
+                                        Text(
+                                            when (fmt) {
+                                                HdrTargetFormat.DOLBY_VISION_84 -> "DV 8.4"
+                                                else -> "${fmt.title} 60 fps"
+                                            }
+                                        )
+                                    },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = GamutCyanContainer,
                                         selectedLabelColor = GamutCyan,
@@ -396,6 +406,17 @@ fun PhotoStudioScreen(
                         }
                     }
                 }
+            }
+
+            // Sharpness & Color Grading Panel (baked into preview, 4K Ultra HDR JPEG & 60fps clip)
+            item {
+                ColorGradePanel(
+                    grade = state.photoGrade,
+                    onGradeChange = onPhotoGradeChange,
+                    title = "Sharpness & Color Grading",
+                    showSaturationSlider = true,
+                    tagPrefix = "photo_grade",
+                )
             }
 
             // Honest 2-path export actions

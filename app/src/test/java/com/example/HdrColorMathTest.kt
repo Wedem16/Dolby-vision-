@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.hdr.ColorGradeParams
+import com.example.hdr.GradePreset
 import com.example.hdr.HdrColorMath
 import com.example.hdr.HdrTargetFormat
 import org.junit.Assert.assertEquals
@@ -68,13 +70,32 @@ class HdrColorMathTest {
     }
 
     @Test
+    fun buildOutputFileName_includesDv84TagAndPreservesOriginal() {
+        val orig = "clip_sunset.mp4"
+        val out = HdrColorMath.buildOutputFileName(orig, HdrTargetFormat.DOLBY_VISION_84, "mp4")
+        assertNotEquals(orig, out)
+        assertTrue(out.contains("DV84"))
+        assertTrue(out.endsWith(".mp4"))
+    }
+
+    @Test
     fun computeScaledEvenDimensions_preservesAspectAndEvenAlignment() {
         val (w, h) = HdrColorMath.computeScaledEvenDimensions(4032, 3024, 3840)
         assertEquals(3840, w)
         assertEquals(2880, h)
         assertEquals(0, w % 2)
         assertEquals(0, h % 2)
-        assertFalse(HdrTargetFormat.DOLBY_VISION_84.isSupportedFree)
+        assertTrue(HdrTargetFormat.DOLBY_VISION_84.isSupportedFree)
+        assertFalse(HdrTargetFormat.DOLBY_VISION_84.requiresLicense)
         assertTrue(HdrTargetFormat.HDR10.isSupportedFree)
+    }
+
+    @Test
+    fun colorGradeParams_detectsModifiedStateAndPresets() {
+        val neutral = ColorGradeParams()
+        assertFalse(neutral.isModified)
+        assertTrue(GradePreset.CRISP_4K.params.isModified)
+        assertTrue(GradePreset.CRISP_4K.params.sharpness > 0f)
+        assertTrue(GradePreset.CINEMA.params.isModified)
     }
 }

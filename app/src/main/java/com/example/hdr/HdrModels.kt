@@ -49,13 +49,13 @@ enum class HdrTargetFormat(
     DOLBY_VISION_84(
         id = "DV_84",
         title = "Dolby Vision 8.4",
-        badge = "LICENSE REQ.",
-        transferLabel = "HLG Base + RPU",
+        badge = "HLG 8.4",
+        transferLabel = "ARIB STD-B67 (HLG 8.4)",
         colorStandardLabel = "BT.2020",
-        profileLabel = "DV Profile 8.4 (dvhe.08)",
-        isSupportedFree = false,
-        requiresLicense = true,
-        shortDescription = "Commercial Dolby license + certified DV RPU encoder required. Never faked with unsigned boxes.",
+        profileLabel = "DV Profile 8.4 / HLG Base",
+        isSupportedFree = true,
+        requiresLicense = false,
+        shortDescription = "Uses hardware DV Profile 8.4 encoder when present, or encodes backward-compatible 10-bit HEVC BT.2020 HLG base layer.",
     ),
 }
 
@@ -156,3 +156,46 @@ data class ConversionProgress(
     val framesProcessed: Int = 0,
     val totalFrames: Int = 0,
 )
+
+data class ColorGradeParams(
+    val sharpness: Float = 0.0f,         // 0.0 .. 1.0 unsharp mask
+    val exposureEv: Float = 0.0f,        // -1.0 .. +1.0 EV
+    val contrast: Float = 1.0f,          // 0.75 .. 1.35
+    val saturationBoost: Float = 1.08f,  // 0.70 .. 1.50
+    val vibrance: Float = 0.0f,          // -0.50 .. +0.80
+    val temperature: Float = 0.0f,       // -1.0 cool .. +1.0 warm
+    val tint: Float = 0.0f,              // -1.0 green .. +1.0 magenta
+    val shadows: Float = 0.0f,           // -0.50 .. +0.50
+    val highlightStrength: Float = 1.0f, // 0.50 .. 1.40
+) {
+    val isModified: Boolean
+        get() = sharpness > 0.005f ||
+            kotlin.math.abs(exposureEv) > 0.01f ||
+            kotlin.math.abs(contrast - 1.0f) > 0.01f ||
+            kotlin.math.abs(saturationBoost - 1.08f) > 0.01f ||
+            kotlin.math.abs(vibrance) > 0.01f ||
+            kotlin.math.abs(temperature) > 0.01f ||
+            kotlin.math.abs(tint) > 0.01f ||
+            kotlin.math.abs(shadows) > 0.01f ||
+            kotlin.math.abs(highlightStrength - 1.0f) > 0.01f
+}
+
+enum class GradePreset(val label: String, val params: ColorGradeParams) {
+    NATURAL("Natural", ColorGradeParams()),
+    CRISP_4K(
+        "Crisp 4K",
+        ColorGradeParams(sharpness = 0.55f, contrast = 1.08f, saturationBoost = 1.12f, vibrance = 0.14f, highlightStrength = 1.08f),
+    ),
+    CINEMA(
+        "Cinema",
+        ColorGradeParams(sharpness = 0.25f, exposureEv = -0.08f, contrast = 1.15f, saturationBoost = 1.02f, temperature = -0.14f, shadows = -0.12f, highlightStrength = 1.18f),
+    ),
+    VIVID(
+        "Vivid HDR",
+        ColorGradeParams(sharpness = 0.35f, contrast = 1.12f, saturationBoost = 1.24f, vibrance = 0.32f, shadows = 0.06f, highlightStrength = 1.22f),
+    ),
+    GOLDEN(
+        "Golden",
+        ColorGradeParams(sharpness = 0.28f, exposureEv = 0.08f, contrast = 1.06f, saturationBoost = 1.14f, vibrance = 0.18f, temperature = 0.38f, tint = 0.08f, highlightStrength = 1.14f),
+    ),
+}

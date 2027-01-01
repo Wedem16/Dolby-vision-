@@ -117,6 +117,35 @@ object HdrVideoEngine {
         }
     }
 
+    suspend fun extractVideoFrame(
+        context: Context,
+        uri: Uri,
+        timeMs: Long,
+        maxEdge: Int = 960,
+    ): Result<android.graphics.Bitmap> = withContext(Dispatchers.IO) {
+        runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                val timeUs = (timeMs.coerceAtLeast(0L)) * 1000L
+                val raw = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                    ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: error("Could not extract frame at ${timeMs}ms")
+                val (w, h) = HdrColorMath.computeScaledEvenDimensions(raw.width, raw.height, maxEdge)
+                val scaled = if (w == raw.width && h == raw.height) {
+                    raw
+                } else {
+                    android.graphics.Bitmap.createScaledBitmap(raw, w, h, true).also {
+                        if (it !== raw) raw.recycle()
+                    }
+                }
+                scaled
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+    }
+
     suspend fun convertVideo(
         context: Context,
         metadata: VideoMetadata,
@@ -124,25 +153,22 @@ object HdrVideoEngine {
         masteringPreset: MasteringPreset,
         highlightStrength: Float,
         saturationBoost: Float,
+        grade: ColorGradeParams = ColorGradeParams(
+            highlightStrength = highlightStrength,
+            saturationBoost = saturationBoost,
+        ),
         keepAudio: Boolean,
         autoSaveToGallery: Boolean,
         capabilities: DeviceHdrCapabilities,
         onProgress: (ConversionProgress) -> Unit,
     ): Result<HdrVerificationReport> = withContext(Dispatchers.Default) {
-        if (targetFormat == HdrTargetFormat.DOLBY_VISION_84) {
-            return@withContext Result.failure(
-                IllegalStateException(
-                    "Dolby Vision Profile 8.4 requires a commercial Dolby license and certified RPU encoder. Select HDR10 (free default) or HLG."
-                )
-            )
-        }
-
         val outputFileName = HdrColorMath.buildOutputFileName(metadata.displayName, targetFormat, "mp4")
         val workDir = File(context.cacheDir, "hdr_exports").apply { mkdirs() }
         val tempOutputFile = File(workDir, outputFileName)
         if (tempOutputFile.exists()) tempOutputFile.delete()
 
-        val isHlg = targetFormat == HdrTargetFormat.HLG
+        val isHlg = targetFormat == HdrTargetFormat.HLG || targetFormat == HdrTargetFormat.DOLBY_VISION_84
+        val isDv84 = targetFormat == HdrTargetFormat.DOLBY_VISION_84
         val maxEdge = max(capabilities.maxHevcWidth, capabilities.maxHevcHeight).coerceAtLeast(1920)
         val (outWidth, outHeight) = HdrColorMath.computeScaledEvenDimensions(
             srcWidth = metadata.width,
@@ -302,6 +328,7 @@ object HdrVideoEngine {
                                     diffuseWhiteNits = 203f,
                                     highlightStrength = highlightStrength,
                                     saturationBoost = saturationBoost,
+                                    grade = grade,
                                     isHlg = isHlg,
                                     presentationTimeNs = bufferInfo.presentationTimeUs * 1000L,
                                 )
@@ -415,6 +442,16 @@ object HdrVideoEngine {
             var savedGalleryUri: String? = null
             var savedOk = false
             val extraNotes = rawReport.notes.toMutableList()
+            if (isDv84) {
+                if (rawReport.videoMime.equals("video/dolby-vision", ignoreCase = true)) {
+                    extraNotes += "Encoded with device hardware Dolby Vision Profile 8.4 encoder."
+                } else {
+                    extraNotes += "Dolby Vision 8.4 mode encoded as backward-compatible 10-bit HEVC BT.2020 HLG base layer (no hardware DV encoder exposed on this device)."
+                }
+            }
+            if (grade.isModified) {
+                extraNotes += "Applied custom shader grading (sharpness ${(grade.sharpness * 100).roundToInt()}%, exp ${String.format("%.2f", grade.exposureEv)} EV, contrast ${String.format("%.2f", grade.contrast)}x)."
+            }
             if (autoSaveToGallery && rawReport.passed) {
                 onProgress(ConversionProgress(PipelinePhase.SAVING, 0.96f, "Saving to Movies/LumaHDR…"))
                 GallerySaver.saveVideo(context, tempOutputFile, outputFileName)
@@ -466,9 +503,16 @@ object HdrVideoEngine {
         capabilities: DeviceHdrCapabilities,
     ): Pair<MediaCodec, Surface> {
         val bitrate = estimateHdrBitrate(width, height, fps)
-        val isHlg = targetFormat == HdrTargetFormat.HLG
+        val isHlg = targetFormat == HdrTargetFormat.HLG || targetFormat == HdrTargetFormat.DOLBY_VISION_84
         val candidates = mutableListOf<Triple<String, Int?, Boolean>>()
 
+        if (targetFormat == HdrTargetFormat.DOLBY_VISION_84 && capabilities.supportsDolbyVisionEncoder) {
+            candidates += Triple(
+                "video/dolby-vision",
+                MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvheSt,
+                true,
+            )
+        }
         if (capabilities.supportsHdr10Profile && !isHlg) {
             candidates += Triple(
                 MediaFormat.MIMETYPE_VIDEO_HEVC,

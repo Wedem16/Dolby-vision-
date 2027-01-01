@@ -44,6 +44,7 @@ object UltraHdrPhotoEngine {
         context: Context,
         uri: Uri?,
         gainBoostStops: Float,
+        grade: ColorGradeParams = ColorGradeParams(),
     ): Result<PhotoPreviewBundle> = withContext(Dispatchers.Default) {
         runCatching {
             val (fullBmp, name) = if (uri == null) {
@@ -57,8 +58,9 @@ object UltraHdrPhotoEngine {
             }
 
             val preview = scaleToMaxEdge(fullBmp, 960)
-            val hdrPreview = buildHdrPreviewBitmap(preview, gainBoostStops)
-            val gainmapVis = buildGainmapBitmap(preview, gainBoostStops, quarterScale = false)
+            val lift = (gainBoostStops / 2.5f).coerceIn(0.4f, 1.3f)
+            val hdrPreview = HdrColorMath.applyGradeToBitmap(preview, grade, hdrHighlightLift = lift)
+            val gainmapVis = buildGainmapBitmap(hdrPreview, gainBoostStops, quarterScale = false)
 
             PhotoPreviewBundle(
                 sdrPreview = preview,
@@ -77,6 +79,7 @@ object UltraHdrPhotoEngine {
         displayName: String,
         masteringPreset: MasteringPreset,
         gainBoostStops: Float,
+        grade: ColorGradeParams = ColorGradeParams(),
         export4k: Boolean,
         autoSaveToGallery: Boolean,
         onProgress: (ConversionProgress) -> Unit,
@@ -104,11 +107,19 @@ object UltraHdrPhotoEngine {
                 decodeUriBitmap(context, uri, maxEdge = targetEdge)
             }
 
-            // Ensure ARGB_8888 mutable copy for gain map attachment
-            val working = if (baseBitmap.config == Bitmap.Config.ARGB_8888 && baseBitmap.isMutable) {
-                baseBitmap
+            // Apply sharpness & color grading before computing gain map
+            val gradedBase = if (grade.isModified) {
+                onProgress(ConversionProgress(PipelinePhase.ENCODING, 0.28f, "Applying sharpness & color grade…"))
+                HdrColorMath.applyGradeToBitmap(baseBitmap, grade, hdrHighlightLift = 0f)
             } else {
-                baseBitmap.copy(Bitmap.Config.ARGB_8888, true)
+                baseBitmap
+            }
+
+            // Ensure ARGB_8888 mutable copy for gain map attachment
+            val working = if (gradedBase.config == Bitmap.Config.ARGB_8888 && gradedBase.isMutable) {
+                gradedBase
+            } else {
+                gradedBase.copy(Bitmap.Config.ARGB_8888, true)
             }
 
             onProgress(ConversionProgress(PipelinePhase.ENCODING, 0.45f, "Computing luminance gain map…"))
@@ -117,6 +128,9 @@ object UltraHdrPhotoEngine {
             val gainmapBitmap = buildGainmapBitmap(working, gainBoostStops, quarterScale = true)
             var gainmapAttached = false
             val notes = mutableListOf<String>()
+            if (grade.isModified) {
+                notes += "Applied sharpness (${(grade.sharpness * 100).roundToInt()}%) & color grade before encoding."
+            }
 
             if (Build.VERSION.SDK_INT >= 34) {
                 val ratioMax = 2.0.pow(gainBoostStops.toDouble()).toFloat().coerceIn(1.5f, 8.0f)
@@ -221,12 +235,13 @@ object UltraHdrPhotoEngine {
         targetFormat: HdrTargetFormat,
         masteringPreset: MasteringPreset,
         gainBoostStops: Float,
+        grade: ColorGradeParams = ColorGradeParams(),
         capabilities: DeviceHdrCapabilities,
         autoSaveToGallery: Boolean,
         onProgress: (ConversionProgress) -> Unit,
     ): Result<HdrVerificationReport> = withContext(Dispatchers.Default) {
-        val safeTarget = if (targetFormat == HdrTargetFormat.DOLBY_VISION_84) HdrTargetFormat.HLG else targetFormat
-        val isHlg = safeTarget == HdrTargetFormat.HLG
+        val safeTarget = targetFormat
+        val isHlg = safeTarget == HdrTargetFormat.HLG || safeTarget == HdrTargetFormat.DOLBY_VISION_84
         val fps = 60
         val durationSec = 3
         val totalFrames = fps * durationSec
@@ -312,7 +327,8 @@ object UltraHdrPhotoEngine {
                     mvpMatrix = mvp,
                     peakNits = masteringPreset.peakNits.toFloat(),
                     highlightStrength = dynamicHighlight,
-                    saturationBoost = 1.08f,
+                    saturationBoost = grade.saturationBoost,
+                    grade = grade,
                     isHlg = isHlg,
                     presentationTimeNs = ptsNs,
                 )

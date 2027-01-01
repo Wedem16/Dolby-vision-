@@ -93,10 +93,10 @@ fun RealityCheckScreen(
         ),
         RealityRow(
             feature = "Dolby Vision Profile 8.4",
-            status = "LICENSE REQ.",
-            truth = "Requires a commercial Dolby Vision license and certified DV encoder / RPU injector. Never faked with unsigned MP4 boxes.",
-            chipBg = LimitCoralContainer,
-            chipInk = LimitCoral,
+            status = if (capabilities.supportsDolbyVisionEncoder) "HW DV 8.4" else "HLG BASE 8.4",
+            truth = "Unlocked for encoding: uses hardware DV Profile 8.4 encoder when present, otherwise outputs backward-compatible 10-bit HEVC BT.2020 HLG base layer without fake RPU boxes.",
+            chipBg = if (capabilities.supportsDolbyVisionEncoder) VerifiedGreenContainer else GamutCyanContainer,
+            chipInk = if (capabilities.supportsDolbyVisionEncoder) VerifiedGreen else GamutCyan,
         ),
         RealityRow(
             feature = "RAW Video / DNG Photo",
