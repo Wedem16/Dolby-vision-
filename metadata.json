@@ -1,0 +1,6 @@
+{
+  "name": "LumaHDR",
+  "description": "SDR to HDR10, HLG & Ultra HDR mastering studio with BT.709→BT.2020 color mapping, ST 2086/MaxCLL verification, 4K 60fps motion clips, and MediaStore IS_PENDING gallery export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

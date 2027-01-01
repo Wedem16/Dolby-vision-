@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">LumaHDR</string>
+    <string name="nav_video">Video</string>
+    <string name="nav_photo">Photo</string>
+    <string name="nav_specs">Specs</string>
+    <string name="nav_history">History</string>
+    <string name="cd_hero_studio">LumaHDR cinema mastering studio banner</string>
+    <string name="cd_sample_scene">Built-in calibration alpine lake scene</string>
+    <string name="cd_picked_photo">Selected photo preview</string>
+    <string name="cd_compare_slider">Drag horizontally to compare SDR input and HDR preview</string>
+    <string name="action_pick_video">Pick Video</string>
+    <string name="action_pick_photo">Pick Photo</string>
+    <string name="action_convert_video">Convert &amp; Verify HDR</string>
+    <string name="action_export_photo">Export 4K Ultra HDR</string>
+    <string name="action_export_motion">Export 4K 60 Motion Clip</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_share">Share</string>
+    <string name="action_open_gallery">Open in Gallery</string>
+    <string name="action_delete">Delete</string>
+</resources>
