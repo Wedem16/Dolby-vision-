@@ -9,6 +9,7 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
+import android.opengl.Matrix
 import android.provider.OpenableColumns
 import android.view.Surface
 import kotlinx.coroutines.CancellationException
@@ -18,6 +19,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
 import kotlin.coroutines.coroutineContext
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -170,11 +172,6 @@ object HdrVideoEngine {
         val isHlg = targetFormat == HdrTargetFormat.HLG || targetFormat == HdrTargetFormat.DOLBY_VISION_84
         val isDv84 = targetFormat == HdrTargetFormat.DOLBY_VISION_84
         val maxEdge = max(capabilities.maxHevcWidth, capabilities.maxHevcHeight).coerceAtLeast(1920)
-        val (outWidth, outHeight) = HdrColorMath.computeScaledEvenDimensions(
-            srcWidth = metadata.width,
-            srcHeight = metadata.height,
-            maxLongEdge = maxEdge.coerceAtMost(3840),
-        )
         val fpsInt = metadata.fps.roundToInt().coerceIn(24, 60)
         val staticInfoBytes = if (!isHlg) {
             HdrColorMath.buildHdrStaticInfoBytes(
@@ -206,6 +203,30 @@ object HdrVideoEngine {
             videoExtractor.selectTrack(videoTrackIdx)
             val inputVideoFormat = videoExtractor.getTrackFormat(videoTrackIdx)
             val inputMime = inputVideoFormat.getString(MediaFormat.KEY_MIME) ?: error("Missing video MIME")
+            val formatRotation = if (inputVideoFormat.containsKey(MediaFormat.KEY_ROTATION)) {
+                inputVideoFormat.getInteger(MediaFormat.KEY_ROTATION)
+            } else {
+                0
+            }
+            val effectiveRotation = ((if (metadata.rotationDegrees != 0) metadata.rotationDegrees else formatRotation) % 360 + 360) % 360
+            val isSideways = effectiveRotation == 90 || effectiveRotation == 270
+            val rawWidth = if (inputVideoFormat.containsKey(MediaFormat.KEY_WIDTH)) {
+                inputVideoFormat.getInteger(MediaFormat.KEY_WIDTH)
+            } else {
+                metadata.width
+            }
+            val rawHeight = if (inputVideoFormat.containsKey(MediaFormat.KEY_HEIGHT)) {
+                inputVideoFormat.getInteger(MediaFormat.KEY_HEIGHT)
+            } else {
+                metadata.height
+            }
+            val displayWidth = if (isSideways) rawHeight else rawWidth
+            val displayHeight = if (isSideways) rawWidth else rawHeight
+            val (outWidth, outHeight) = HdrColorMath.computeScaledEvenDimensions(
+                srcWidth = displayWidth,
+                srcHeight = displayHeight,
+                maxLongEdge = maxEdge.coerceAtMost(3840),
+            )
 
             // Optional audio passthrough track
             var audioTrackIndex = -1
@@ -257,9 +278,8 @@ object HdrVideoEngine {
             encoder.start()
 
             muxer = MediaMuxer(tempOutputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            if (metadata.rotationDegrees != 0) {
-                muxer.setOrientationHint(metadata.rotationDegrees)
-            }
+            // Encoded frames are rendered upright to (outWidth, outHeight), so orientation hint stays 0
+            // to prevent double-rotation and aspect-ratio stretching in gallery players.
 
             var muxerStarted = false
             var muxerVideoTrack = -1
@@ -270,6 +290,7 @@ object HdrVideoEngine {
 
             val bufferInfo = MediaCodec.BufferInfo()
             val texMatrix = FloatArray(16)
+            val mvpMatrix = FloatArray(16)
             var inputDone = false
             var decodeDone = false
             var encodeDone = false
@@ -322,8 +343,17 @@ object HdrVideoEngine {
                                 }
                                 decoderSurfaceTexture.updateTexImage()
                                 decoderSurfaceTexture.getTransformMatrix(texMatrix)
+                                Matrix.setIdentityM(mvpMatrix, 0)
+                                val texAxisSwapped = abs(texMatrix[1]) > abs(texMatrix[0])
+                                val texRotated180 = !texAxisSwapped && texMatrix[0] < 0f && texMatrix[5] > 0f
+                                when (effectiveRotation) {
+                                    90 -> if (!texAxisSwapped) Matrix.rotateM(mvpMatrix, 0, -90f, 0f, 0f, 1f)
+                                    270 -> if (!texAxisSwapped) Matrix.rotateM(mvpMatrix, 0, 90f, 0f, 0f, 1f)
+                                    180 -> if (!texRotated180) Matrix.rotateM(mvpMatrix, 0, 180f, 0f, 0f, 1f)
+                                }
                                 eglCore.drawFrame(
                                     texMatrix = texMatrix,
+                                    mvpMatrix = mvpMatrix,
                                     peakNits = masteringPreset.peakNits.toFloat(),
                                     diffuseWhiteNits = 203f,
                                     highlightStrength = highlightStrength,
