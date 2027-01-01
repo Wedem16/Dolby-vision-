@@ -26,13 +26,32 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
+      - name: Set up Android SDK (API 37.0)
         uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-37.0
+            build-tools;37.0.0
 
-      - name: Install Android Build Tools & Platform
+      - name: Accept Android SDK licenses & verify API 37.0
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools" "build-tools;36.0.0"
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          set +o pipefail
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+          if [ ! -d "$SDK_DIR/platforms/android-37.0" ]; then
+            sdkmanager "platforms;android-37.0" || sdkmanager "platforms;android-37"
+          fi
+          if [ ! -d "$SDK_DIR/build-tools/37.0.0" ]; then
+            sdkmanager "build-tools;37.0.0" || sdkmanager "build-tools;36.0.0"
+          fi
+          ls -la "$SDK_DIR/platforms" "$SDK_DIR/build-tools"
+
+      - name: Grant execute permission to gradlew
+        run: chmod +x ./gradlew
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -40,22 +59,23 @@ jobs:
           gradle-version: wrapper
           cache-read-only: false
 
-      - name: Ensure debug keystore exists for CI signing
+      - name: Prepare debug keystore for CI signing
         run: |
           if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+            if [ -f debug.keystore.base64 ]; then
+              tr -d ' \t\r\n' < debug.keystore.base64 | base64 --decode > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
           fi
-
-      - name: Grant execute permission to gradlew
-        run: chmod +x gradlew || true
 
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --stacktrace
@@ -71,22 +91,33 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Build Signed Release APK (when secrets configured)
-        if: ${{ env.HAS_RELEASE_SECRETS == 'true' }}
+      - name: Check release signing secrets
+        id: check_release
         env:
-          HAS_RELEASE_SECRETS: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
+          HAS_KS: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' }}
+          HAS_SP: ${{ secrets.STORE_PASSWORD != '' }}
+          HAS_KP: ${{ secrets.KEY_PASSWORD != '' }}
+        run: |
+          if [ "$HAS_KS" = "true" ] && [ "$HAS_SP" = "true" ] && [ "$HAS_KP" = "true" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Signed Release APK
+        if: steps.check_release.outputs.enabled == 'true'
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
         run: |
-          echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 --decode > my-upload-key.jks
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 --decode > my-upload-key.jks
           ./gradlew :app:assembleRelease --stacktrace
           rm -f my-upload-key.jks
 
       - name: Upload Release APK artifact
-        if: ${{ env.HAS_RELEASE_SECRETS == 'true' }}
-        env:
-          HAS_RELEASE_SECRETS: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
+        if: steps.check_release.outputs.enabled == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: LumaHDR-release-apk
